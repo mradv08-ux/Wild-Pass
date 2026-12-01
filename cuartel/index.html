@@ -268,9 +268,9 @@ const NIVELES=[
 
 /* ---------- Datos y guardado ---------- */
 const CLAVE='tws-cuartel-v1';
-let D={productos:[],ventas:[],movs:[],mapa:{},deudas:[]};
+let D={productos:[],ventas:[],movs:[],mapa:{},deudas:[],cobros:[]};
 try{const g=JSON.parse(localStorage.getItem(CLAVE));if(g&&g.productos)D=Object.assign(D,g)}catch(e){}
-if(!Array.isArray(D.deudas))D.deudas=[];
+if(!Array.isArray(D.deudas))D.deudas=[];if(!Array.isArray(D.cobros))D.cobros=[];
 function pintarLogo(){const l=D.logo||LOGO_FIJO;$('logoSlot').innerHTML=l?`<img class="mark" src="${esc(l)}" alt="Logo de The Wild Side">`:'';$('markSvg').style.display=l?'none':''}
 function guardar(){try{localStorage.setItem(CLAVE,JSON.stringify(D))}catch(e){aviso('No se ha podido guardar en este dispositivo. Haz una copia de seguridad.')}}
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -401,26 +401,37 @@ function pintarCaja(){
  const a=mes.slice(0,4);let ai=0,ag=0;for(let k=1;k<=12;k++){const tm=totMes(a+'-'+String(k).padStart(2,'0'));if(a+'-'+String(k).padStart(2,'0')<=mesDe(hoy())||a>mesDe(hoy()).slice(0,4)){ai+=tm.i;ag+=tm.g}}
  $('cAnio').innerHTML=`<h3>En ${a} hasta ahora</h3><div class="bars"><div class="bar"><div class="bl"><span>Ingresos</span><span class="num pos">${eur(ai)}</span></div><div class="track"><i class="fill" style="width:${ai||ag?ai/Math.max(ai,ag)*100:0}%"></i></div></div><div class="bar"><div class="bl"><span>Gastos</span><span class="num neg">${eur(ag)}</span></div><div class="track"><i class="fill top" style="width:${ai||ag?ag/Math.max(ai,ag)*100:0}%"></i></div></div></div><p style="margin:10px 0 0">Te queda: <b class="num ${ai-ag<0?'neg':'pos'}">${eur(ai-ag)}</b></p>`;
 }
-/* ---------- Deudas ---------- */
-function pintarDeudas(){const ds=D.deudas.filter(d=>d.v>0).sort((a,b)=>b.v-a.v);const tot=ds.reduce((t,d)=>t+d.v,0);const l=totMes(mes).l;
- $('cDeudas').innerHTML=`<div class="row" style="margin-bottom:6px"><h3 style="margin:0">Deudas</h3><button class="btn" data-a="deuda-nueva" style="flex:none">+ Añadir deuda</button></div>
- ${ds.length?`<div class="kl">Debes en total</div><div class="kpi neg" style="font-size:clamp(28px,7vw,38px);margin-bottom:6px">${eur(tot)}</div><p class="lead" style="margin:0 0 8px">Si lo pagaras todo, te quedarían libres <b class="num ${l-tot<0?'neg':'pos'}">${eur(l-tot)}</b> este mes.</p>
- <div class="list">${ds.map(d=>`<button class="it" data-a="deuda" data-id="${d.id}"><span class="tx">${esc(d.quien)}${d.nota?`<small>${esc(d.nota)}</small>`:''}${d.ini>d.v?`<small>Has pagado ${eur(d.ini-d.v)} de ${eur(d.ini)}</small>`:''}</span><span class="num neg">${eur(d.v)}</span></button>`).join('')}</div>`:'<p class="lead" style="margin:0">No debes nada a nadie. ¡Así da gusto!</p>'}`;}
-function hojaDeuda(d){const nueva=!d;d=d||{id:uid(),quien:'',v:0,ini:0,nota:'',f:hoy()};
- abrir(`<h3>${nueva?'Nueva deuda':'Deuda con '+esc(d.quien)}</h3>
- <label class="f">¿A quién se lo debes?<input id="dQ" maxlength="40" value="${esc(d.quien)}" placeholder="Ej.: Proveedor de camisetas"></label>
- <label class="f">Cuánto le debes ahora (€)<input id="dV" inputmode="decimal" value="${d.v?esc(String(d.v).replace('.',',')):''}" placeholder="0"></label>
- <label class="f">Nota (opcional)<input id="dN" maxlength="60" value="${esc(d.nota||'')}" placeholder="Ej.: pagar antes de enero"></label>
- <div class="row"><button class="btn pri" id="dOk">Guardar</button></div>
- ${nueva?'':`<div class="card" style="margin:16px 0 0;background:var(--panel-2)"><h3 style="font-size:18px">He pagado una parte</h3><label class="f">Cantidad pagada (€)<input id="dPago" inputmode="decimal" placeholder="0"></label><label class="chk" style="margin:0 0 10px"><input type="checkbox" id="dGasto" checked> Apuntarlo también como gasto de hoy</label><button class="btn gold" id="dPagar" style="width:100%">Restar de la deuda</button></div>
- <div class="row" style="margin-top:12px"><button class="btn del" id="dDel">Borrar deuda</button></div>`}`);
- $('dOk').onclick=()=>{const q=$('dQ').value.trim(),v=aNum($('dV').value);if(!q){aviso('Pon a quién se lo debes');return}if(!(v>=0)){aviso('Pon una cantidad válida');return}
-  d.quien=q;d.nota=$('dN').value.trim();if(nueva||v>d.ini)d.ini=v;d.v=v;if(nueva)D.deudas.push(d);guardar();cerrar();pintarCaja();aviso(v===0?'Deuda saldada 🎉':'Deuda guardada')};
+/* ---------- Pendientes: lo que debo y lo que me deben ---------- */
+// Las dos listas funcionan igual; solo cambian los textos y si el pago es gasto o ingreso
+const TIPOS={
+ debo:{lista:'deudas',tit:'Debo',quien:'¿A quién se lo debes?',ph:'Ej.: Proveedor de camisetas',cant:'Cuánto le debes ahora (€)',parte:'He pagado una parte',hecho:'Pagado',mov:'out',movTx:'Apuntarlo también como gasto de hoy',concepto:q=>'Pago a '+q,cls:'neg',vacio:'No debes nada a nadie. ¡Así da gusto!',nuevo:'Nueva deuda',con:q=>'Le debes a '+q,boton:'Restar de la deuda',fin:q=>`Deuda con ${q} saldada 🎉`,resta:(v,q)=>`Te quedan ${eur(v)} por pagar a ${q}`},
+ meDeben:{lista:'cobros',tit:'Me deben',quien:'¿Quién te lo debe?',ph:'Ej.: Ayuntamiento, seguro…',cant:'Cuánto te debe ahora (€)',parte:'Me han pagado una parte',hecho:'Cobrado',mov:'in',movTx:'Apuntarlo también como ingreso de hoy',concepto:q=>'Cobro de '+q,cls:'pos',vacio:'Nadie te debe nada ahora mismo.',nuevo:'Alguien me debe',con:q=>q+' te debe',boton:'Restar de lo que me deben',fin:q=>`${q} ya te lo ha pagado todo 🎉`,resta:(v,q)=>`${q} aún te debe ${eur(v)}`}};
+let tabPend='debo';
+const totalPend=k=>D[TIPOS[k].lista].reduce((t,d)=>t+(d.v>0?d.v:0),0);
+function pintarDeudas(){const T=TIPOS[tabPend];const ds=D[T.lista].filter(d=>d.v>0).sort((a,b)=>b.v-a.v);
+ const debo=totalPend('debo'),meDeben=totalPend('meDeben'),l=totMes(mes).l,fin=l-debo+meDeben;
+ $('cDeudas').innerHTML=`<h3>Pendientes</h3>
+ <div class="grid2" style="margin-bottom:12px"><div style="background:var(--panel-2);border-radius:10px;padding:10px 12px"><div class="kl">Debo</div><div class="num neg" style="font-size:26px">${eur(debo)}</div></div><div style="background:var(--panel-2);border-radius:10px;padding:10px 12px"><div class="kl">Me deben</div><div class="num pos" style="font-size:26px">${eur(meDeben)}</div></div></div>
+ ${debo||meDeben?`<p class="lead" style="margin:0 0 12px">Si cobras y pagas todo, este mes te quedarían libres <b class="num ${fin<0?'neg':'pos'}">${eur(fin)}</b>.</p>`:''}
+ <div class="seg" id="segPend">${Object.keys(TIPOS).map(k=>`<button data-pend="${k}" class="${k===tabPend?'on':''}">${TIPOS[k].tit}${D[TIPOS[k].lista].some(d=>d.v>0)?` (${D[TIPOS[k].lista].filter(d=>d.v>0).length})`:''}</button>`).join('')}</div>
+ <div class="list">${ds.length?ds.map(d=>`<button class="it" data-a="pend" data-id="${d.id}"><span class="tx">${esc(d.quien)}${d.nota?`<small>${esc(d.nota)}</small>`:''}${d.ini>d.v?`<small>${T.hecho} ${eur(d.ini-d.v)} de ${eur(d.ini)}</small>`:''}</span><span class="num ${T.cls}">${eur(d.v)}</span></button>`).join(''):`<p class="lead" style="margin:0 0 8px">${T.vacio}</p>`}</div>
+ <button class="btn pri" data-a="pend-nueva" style="width:100%;margin-top:10px">+ ${tabPend==='debo'?'Añadir deuda':'Añadir lo que me deben'}</button>`;
+ $('segPend').querySelectorAll('button').forEach(b=>b.onclick=()=>{tabPend=b.dataset.pend;pintarDeudas()});}
+function hojaDeuda(d){const T=TIPOS[tabPend];const nueva=!d;d=d||{id:uid(),quien:'',v:0,ini:0,nota:'',f:hoy()};
+ abrir(`<h3>${nueva?T.nuevo:esc(T.con(d.quien))}</h3>
+ <label class="f">${T.quien}<input id="dQ" maxlength="40" value="${esc(d.quien)}" placeholder="${T.ph}"></label>
+ <label class="f">${T.cant}<input id="dV" inputmode="decimal" value="${d.v?esc(String(d.v).replace('.',',')):''}" placeholder="0"></label>
+ <label class="f">Nota (opcional)<input id="dN" maxlength="60" value="${esc(d.nota||'')}" placeholder="Ej.: factura de octubre"></label>
+ <button class="btn pri" id="dOk" style="width:100%">Guardar</button>
+ ${nueva?'':`<div class="card" style="margin:16px 0 0;background:var(--panel-2)"><h3 style="font-size:18px">${T.parte}</h3><label class="f">Cantidad (€)<input id="dPago" inputmode="decimal" placeholder="0"></label><label class="chk" style="margin:0 0 10px"><input type="checkbox" id="dMov" checked> ${T.movTx}</label><button class="btn gold" id="dPagar" style="width:100%">${T.boton}</button></div>
+ <div class="row" style="margin-top:12px"><button class="btn del" id="dDel">Borrar</button></div>`}`);
+ $('dOk').onclick=()=>{const q=$('dQ').value.trim(),v=aNum($('dV').value);if(!q){aviso('Pon el nombre');return}if(!(v>=0)){aviso('Pon una cantidad válida');return}
+  d.quien=q;d.nota=$('dN').value.trim();if(nueva||v>d.ini)d.ini=v;d.v=v;if(nueva)D[T.lista].push(d);guardar();cerrar();pintarCaja();aviso(v===0?T.fin(q):'Guardado')};
  if(!nueva){
-  $('dPagar').onclick=()=>{const p=aNum($('dPago').value);if(!(p>0)){aviso('Pon cuánto has pagado');return}const antes=d.v;d.v=Math.max(0,Math.round((d.v-p)*100)/100);let mv=null;
-   if($('dGasto').checked){mv={id:uid(),t:'out',c:'Pago a '+d.quien,v:Math.min(p,antes),f:hoy(),fijo:false};D.movs.push(mv)}
-   guardar();cerrar();pintarCaja();aviso(d.v===0?`Deuda con ${d.quien} saldada 🎉`:`Te quedan ${eur(d.v)} con ${d.quien}`,()=>{d.v=antes;if(mv)D.movs=D.movs.filter(x=>x.id!==mv.id)})};
-  $('dDel').onclick=()=>{D.deudas=D.deudas.filter(x=>x.id!==d.id);guardar();cerrar();pintarCaja();aviso('Deuda borrada',()=>D.deudas.push(d))};
+  $('dPagar').onclick=()=>{const p=aNum($('dPago').value);if(!(p>0)){aviso('Pon una cantidad');return}const antes=d.v;d.v=Math.max(0,Math.round((d.v-p)*100)/100);let mv=null;
+   if($('dMov').checked){mv={id:uid(),t:T.mov,c:T.concepto(d.quien),v:Math.min(p,antes),f:hoy(),fijo:false};D.movs.push(mv)}
+   guardar();cerrar();pintarCaja();aviso(d.v===0?T.fin(d.quien):T.resta(d.v,d.quien),()=>{d.v=antes;if(mv)D.movs=D.movs.filter(x=>x.id!==mv.id)})};
+  $('dDel').onclick=()=>{D[T.lista]=D[T.lista].filter(x=>x.id!==d.id);guardar();cerrar();pintarCaja();aviso('Borrado',()=>D[T.lista].push(d))};
  }}
 function hojaMov(x){
  abrir(`<h3>${x.t==='in'?'Ingreso':'Gasto'}</h3><label class="f">Concepto<input id="eC" maxlength="60" value="${esc(x.c)}"></label><div class="row"><label class="f">Cantidad (€)<input id="eV" inputmode="decimal" value="${esc(String(x.v).replace('.',','))}"></label><label class="f">${x.fijo?'Desde':'Fecha'}<input id="eF" type="date" value="${esc(x.f)}"></label></div>
@@ -503,7 +514,7 @@ $('bBackup').onclick=()=>{abrir(`<h3>Ajustes</h3><h3 style="font-size:19px">Tu l
  const txt=()=>JSON.stringify(D);
  $('bDes').onclick=()=>{try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt()],{type:'application/json'}));a.download='tws-cuartel-'+hoy()+'.json';document.body.appendChild(a);a.click();a.remove();aviso('Copia descargada (si no aparece, usa "Copiar copia")')}catch(e){aviso('No se puede descargar aquí. Usa "Copiar copia".')}};
  $('bCop').onclick=()=>{navigator.clipboard.writeText(txt()).then(()=>aviso('Copia copiada. Pégala en una nota o mándatela.')).catch(()=>aviso('No se ha podido copiar en este navegador.'))};
- const restaurar=s=>{try{const g=JSON.parse(s);if(!g||!Array.isArray(g.productos)||!Array.isArray(g.movs))throw 0;D={productos:g.productos,ventas:g.ventas||[],movs:g.movs,mapa:g.mapa||{},logo:g.logo,deudas:Array.isArray(g.deudas)?g.deudas:[]};guardar();cerrar();pintar();pintarLogo();aviso('Copia restaurada')}catch(e){aviso('Esa copia no es válida. Revisa que esté completa.')}};
+ const restaurar=s=>{try{const g=JSON.parse(s);if(!g||!Array.isArray(g.productos)||!Array.isArray(g.movs))throw 0;D={productos:g.productos,ventas:g.ventas||[],movs:g.movs,mapa:g.mapa||{},logo:g.logo,deudas:Array.isArray(g.deudas)?g.deudas:[],cobros:Array.isArray(g.cobros)?g.cobros:[]};guardar();cerrar();pintar();pintarLogo();aviso('Copia restaurada')}catch(e){aviso('Esa copia no es válida. Revisa que esté completa.')}};
  $('bRes').onclick=()=>restaurar($('bTxt').value);
  $('bFile').onchange=e=>{const f=e.target.files[0];if(f)f.text().then(restaurar)};
 };
@@ -520,8 +531,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b
  else if(a==='escaparate')escaparate();
  else if(a==='mov')hojaMov(D.movs.find(x=>x.id===id));
  else if(a==='muni')hojaMuni(id);
- else if(a==='deuda-nueva')hojaDeuda();
- else if(a==='deuda')hojaDeuda(D.deudas.find(d=>d.id===id));
+ else if(a==='pend-nueva')hojaDeuda();
+ else if(a==='pend')hojaDeuda(D[TIPOS[tabPend].lista].find(d=>d.id===id));
 });
 
 function pintar(){pintarMerch();pintarCaja();pintarMapa()}

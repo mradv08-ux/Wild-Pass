@@ -1,6 +1,6 @@
 // Guarda el Cuartel en el móvil para que abra sin internet.
 // Sube el número de VERSION cada vez que publiques cambios.
-const VERSION = 'cuartel-v1';
+const VERSION = 'cuartel-v2';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', '../img/icon-192.png', '../img/icon-512.png', '../img/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
